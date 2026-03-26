@@ -1,0 +1,25 @@
+characters:
+  kolyan:
+    name: "Колян"
+    description: "Молодой крепкий парень 25 лет, короткая стрижка, спортивный костюм Adidas, золотая цепь на шее, белые кроссовки Nike"
+    style_keywords: "young slavic man, 25 years old, short hair buzz cut, Adidas tracksuit, gold chain necklace, white Nike sneakers, athletic build, confident posture"
+
+  sanya:
+    name: "Саня"
+    description: "Худой высокий парень, кепка, чёрная кожаная куртка, сигарета за ухом, джинсы"
+    style_keywords: "tall thin slavic man, flat cap, black leather jacket, cigarette behind ear, jeans, lanky build"
+
+  mikha:
+    name: "Миха"
+    description: "Коренастый бородатый мужик 30 лет, тельняшка, камуфляжные штаны, тяжёлые ботинки"
+    style_keywords: "stocky bearded slavic man, 30 years old, striped sailor shirt telnyashka, camo pants, heavy boots, thick beard"
+
+  lenka:
+    name: "Лёнка"
+    description: "Девушка 23 года, длинные светлые волосы, яркая куртка-пуховик, высокие сапоги"
+    style_keywords: "young slavic woman, 23 years old, long blonde hair, bright puffy jacket, high boots, pretty face"
+
+  batya:
+    name: "Батя"
+    description: "Мужик за 50, усы, кепка-восьмиклинка, потёртый пиджак поверх тельняшки, суровый взгляд"
+    style_keywords: "older slavic man, 50s, thick mustache, newsboy cap, worn jacket over striped shirt, stern look, weathered face"

@@ -1,0 +1,7 @@
+services:
+  kolyan-bot:
+    build: .
+    env_file: .env
+    volumes:
+      - ./tmp:/app/tmp
+    restart: unless-stopped
