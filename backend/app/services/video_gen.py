@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from io import BytesIO
 from pathlib import Path
@@ -32,6 +33,116 @@ _MAX_RETRIES = 3
 _RETRY_BASE_DELAY = 30
 
 _semaphore: asyncio.Semaphore | None = None
+
+
+_DIALOGUE_RE = re.compile(r"(?im)^(?:.*\bsays\b.*:|.*: *[\"“].*[\"”]).*$")
+_CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+
+
+def _is_usage_guidelines_violation(message: str) -> bool:
+    m = (message or "").lower()
+    return (
+        "usage guideline" in m
+        or "could not be submitted" in m
+        or "violat" in m
+        or "safety" in m
+        or "policy" in m
+    )
+
+
+def _make_safe_prompt(prompt: str) -> str:
+    """
+    Veo/Vertex can reject prompts that include policy-violating phrases.
+    We apply a conservative rewrite:
+      - remove explicit dialogue lines (often contain profanity / unsafe content)
+      - drop lines with Cyrillic (keep prompts mostly English for Veo)
+      - strip a small set of common unsafe trigger words
+      - add a PG-rated constraint header
+    """
+    lines = (prompt or "").splitlines()
+    cleaned: list[str] = []
+    for line in lines:
+        if _DIALOGUE_RE.match(line.strip()):
+            continue
+        if _CYRILLIC_RE.search(line):
+            continue
+        cleaned.append(line)
+
+    text = "\n".join(cleaned).strip()
+    # Remove obvious high-risk keywords (best-effort; avoids accidental triggers).
+    text = re.sub(
+        r"(?i)\b(nude|nudity|sex|sexual|porn|explicit|rape|drugs?|cocaine|heroin|meth|weapon|gun|knife|blood|gore|suicide|kill|murder)\b",
+        "",
+        text,
+    )
+    text = re.sub(r"[ \t]{2,}", " ", text).strip()
+    header = (
+        "Constraints:\n"
+        "- PG-rated, non-violent, no weapons, no blood, no nudity, no drugs.\n"
+        "- Respectful, safe, brand-friendly content.\n\n"
+    )
+    # Clamp to a sane size to reduce moderation surface area.
+    safe = (header + text)[:8000]
+    return safe
+
+
+def _rewrite_prompt_with_gemini(prompt: str) -> str | None:
+    """
+    Best-effort rewrite via Vertex Gemini to satisfy Veo policy/moderation.
+    We rewrite ONLY the scene description part to keep the surrounding structure stable.
+    Returns a full prompt with rewritten scene description, or None if rewriting fails.
+    """
+    try:
+        client = make_client()
+        full = (prompt or "").strip()
+        marker = "Current scene description:\n"
+        if marker not in full:
+            return None
+        head, scene_desc = full.split(marker, 1)
+        scene_desc = scene_desc.strip()
+        if not scene_desc:
+            return None
+
+        system = (
+            "You are a safety-aware prompt editor for a video generation model.\n"
+            "Rewrite ONLY the given SCENE DESCRIPTION to comply with usage guidelines.\n"
+            "Hard rules:\n"
+            "- Output English only.\n"
+            "- No quoted dialogue, no direct speech, no profanity.\n"
+            "- No harassment, hate, or dehumanizing comparisons (no animal/vermin metaphors).\n"
+            "- No sexual content, no nudity.\n"
+            "- No violence, weapons, blood, gore, self-harm.\n"
+            "- No drugs.\n"
+            "- Keep it PG-rated and brand-safe.\n"
+            "- Preserve the intent, setting, characters, cinematography, lighting, and camera directions.\n"
+            "- Keep it concise (max 900 characters).\n"
+            "Return ONLY the rewritten scene description text."
+        )
+
+        resp = client.models.generate_content(
+            model=settings.gemini_model,
+            contents=f"SCENE DESCRIPTION:\n{scene_desc}",
+            config=types.GenerateContentConfig(
+                system_instruction=system,
+                temperature=0.1,
+                max_output_tokens=600,
+            ),
+        )
+        rewritten = (getattr(resp, "text", None) or "").strip()
+        if not rewritten:
+            return None
+        if (rewritten.startswith('"') and rewritten.endswith('"')) or (
+            rewritten.startswith("“") and rewritten.endswith("”")
+        ):
+            rewritten = rewritten[1:-1].strip()
+        rewritten = rewritten.replace("\r\n", "\n").strip()
+        rewritten = rewritten[:900]
+
+        # Reconstruct the full prompt with the rewritten description.
+        return head + marker + rewritten
+    except Exception as e:
+        logger.warning("Veo: Gemini rewrite failed: %s", e)
+        return None
 
 
 def _get_semaphore() -> asyncio.Semaphore:
@@ -192,9 +303,12 @@ def _generate_video_sync(
         "prompt": prompt,
         "config": types.GenerateVideosConfig(**config_kwargs),
     }
+    used_safe_prompt = False
 
     for attempt in range(1, _MAX_RETRIES + 1):
         try:
+            if attempt == 1:
+                logger.info("Veo: prompt preview (first 500 chars): %r", generate_kwargs["prompt"][:500])
             logger.info(
                 "Veo: submitting scene %d (attempt %d/%d)…",
                 index, attempt, _MAX_RETRIES,
@@ -206,9 +320,21 @@ def _generate_video_sync(
                 operation = client.operations.get(operation)
 
             if operation.error:
-                raise RuntimeError(
-                    f"Veo operation failed: {operation.error!r}"
-                )
+                err_str = str(operation.error)
+                if (not used_safe_prompt) and _is_usage_guidelines_violation(err_str):
+                    used_safe_prompt = True
+                    original_prompt = generate_kwargs["prompt"]
+                    # Try a smarter rewrite first, then fallback to regex-based safe prompt.
+                    rewritten = _rewrite_prompt_with_gemini(original_prompt)
+                    safe_prompt = rewritten or _make_safe_prompt(original_prompt)
+                    generate_kwargs["prompt"] = safe_prompt
+                    logger.warning(
+                        "Veo: prompt rejected by usage guidelines; retrying with safe prompt (scene %d).",
+                        index,
+                    )
+                    logger.info("Veo: safe prompt preview (first 500 chars): %r", safe_prompt[:500])
+                    continue
+                raise RuntimeError(f"Veo operation failed: {operation.error!r}")
             # Vertex LRO populates `result`; mldev may use `response` (SDK docs use `result`).
             videos_resp = operation.result or operation.response
             if not videos_resp or not videos_resp.generated_videos:

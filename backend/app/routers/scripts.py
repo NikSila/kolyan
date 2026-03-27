@@ -7,8 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.auth import get_current_user
 from backend.app.config import settings
 from backend.app.db import get_db
-from backend.app.models import Character, Script, User
-from backend.app.schemas import SceneOut, ScriptGenerateRequest, ScriptOut
+from backend.app.models import Asset, Script, User, VideoGenerationJob, Character
+from backend.app.schemas import (
+    SceneOut,
+    ScriptGenerateRequest,
+    ScriptOut,
+    ScriptUpdateRequest,
+)
 from backend.app.services.kolyan_agent import generate_script
 
 router = APIRouter()
@@ -84,7 +89,13 @@ async def generate(
         for ch in result.scalars().all():
             char_descriptions.append(f"{ch.name}: {ch.description} ({ch.style_keywords})")
 
-    generated = await generate_script(body.prompt, body.style, body.language, char_descriptions)
+    generated = await generate_script(
+        body.prompt,
+        body.style,
+        body.language,
+        body.scene_count,
+        char_descriptions,
+    )
 
     user.balance -= settings.price_script
     script = Script(
@@ -115,5 +126,59 @@ async def delete_script(
     script = result.scalar_one_or_none()
     if script is None:
         raise HTTPException(404, "Script not found")
+
+    # Detach assets that reference this script (keep generated media, only unlink).
+    assets_result = await db.execute(
+        select(Asset).where(Asset.user_id == user.id, Asset.script_id == script.id)
+    )
+    for asset in assets_result.scalars().all():
+        asset.script_id = None
+
+    # Remove background generation jobs for this script.
+    jobs_result = await db.execute(
+        select(VideoGenerationJob).where(
+            VideoGenerationJob.user_id == user.id,
+            VideoGenerationJob.script_id == script.id,
+        )
+    )
+    for job in jobs_result.scalars().all():
+        await db.delete(job)
+
     await db.delete(script)
     await db.commit()
+
+
+@router.patch("/{id}", response_model=ScriptOut)
+async def update_script(
+    id: int,
+    body: ScriptUpdateRequest,
+    user_data: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await _get_user(user_data["id"], db)
+    result = await db.execute(
+        select(Script).where(Script.id == id, Script.user_id == user.id)
+    )
+    script = result.scalar_one_or_none()
+    if script is None:
+        raise HTTPException(404, "Script not found")
+
+    if body.title is not None:
+        script.title = body.title
+    if body.music_prompt is not None:
+        script.music_prompt = body.music_prompt
+    if body.lyrics is not None:
+        script.lyrics = body.lyrics
+    if body.style is not None:
+        script.style = body.style
+    if body.language is not None:
+        script.language = body.language
+    if body.scenes is not None:
+        script.scenes_json = json.dumps(
+            [scene.model_dump() for scene in body.scenes],
+            ensure_ascii=False,
+        )
+
+    await db.commit()
+    await db.refresh(script)
+    return _script_to_out(script)

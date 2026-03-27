@@ -3,18 +3,23 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useLanguage } from "../hooks/useLanguage";
 import BalanceBadge from "./BalanceBadge";
 
-const tabs = [
+const tabsRu = [
   { path: "/", icon: "🏠", label: "Главная" },
-  { path: "/scripts", icon: "🎬", label: "Сценарии" },
-  { path: "/music", icon: "🎵", label: "Музыка" },
-  { path: "/videos", icon: "🎥", label: "Видео" },
+  { path: "/clips", icon: "🎞️", label: "Клипы" },
   { path: "/balance", icon: "💰", label: "Баланс" },
+] as const;
+
+const tabsEn = [
+  { path: "/", icon: "🏠", label: "Home" },
+  { path: "/clips", icon: "🎞️", label: "Clips" },
+  { path: "/balance", icon: "💰", label: "Balance" },
 ] as const;
 
 export default function Layout({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { language, setLanguage, label } = useLanguage();
+  const tabs = language === "ru" ? tabsRu : tabsEn;
 
   const isActive = (path: string) =>
     path === "/" ? pathname === "/" : pathname.startsWith(path);
@@ -24,11 +29,14 @@ export default function Layout({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-dvh flex-col bg-[#0a0a0f] text-[#e0e0e0]">
       <header className="flex shrink-0 items-center justify-between border-b border-[#1e1e2e] px-4 py-3">
-        <h1 className="text-lg font-bold tracking-wide text-white">КОЛЯН</h1>
+        <h1 className="text-lg font-bold tracking-wide text-white">
+          {language === "ru" ? "КОЛЯН" : "KOLYAN"}
+        </h1>
         <div className="flex items-center gap-2">
           <button
             onClick={toggleLang}
             className="rounded-full bg-[#1e1e2e] px-2.5 py-1 text-xs font-semibold text-[#a29bfe] transition-colors hover:bg-[#2a2a3a]"
+            title={language === "ru" ? "Язык приложения и контента" : "App and AI content language"}
           >
             {label}
           </button>

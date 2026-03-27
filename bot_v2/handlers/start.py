@@ -31,12 +31,13 @@ def _webapp_url_valid() -> bool:
 @router.message(Command("start"))
 async def cmd_start(message: Message) -> None:
     if _webapp_url_valid():
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(
-                text="Открыть приложение",
-                web_app=WebAppInfo(url=settings.webapp_url),
-            )]
-        ])
+        rows: list[list[InlineKeyboardButton]] = [[InlineKeyboardButton(
+            text="Открыть приложение",
+            web_app=WebAppInfo(url=settings.webapp_url),
+        )]]
+        if settings.admin_chat_id and message.from_user and message.from_user.id == settings.admin_chat_id:
+            rows.append([InlineKeyboardButton(text="Statistics", callback_data="admin_stats")])
+        kb = InlineKeyboardMarkup(inline_keyboard=rows)
         await message.answer(WELCOME, reply_markup=kb)
     else:
         logger.warning("WEBAPP_URL=%s is not a valid public HTTPS URL, skipping WebApp button", settings.webapp_url)

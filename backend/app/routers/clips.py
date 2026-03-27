@@ -66,22 +66,24 @@ async def assemble(
     if len(video_assets) != len(body.video_ids):
         raise HTTPException(404, "One or more video assets not found")
 
-    result = await db.execute(
-        select(Asset).where(
-            Asset.id == body.music_id,
-            Asset.user_id == user.id,
-            Asset.type == AssetType.MUSIC,
+    music_asset: Asset | None = None
+    if body.music_id is not None:
+        result = await db.execute(
+            select(Asset).where(
+                Asset.id == body.music_id,
+                Asset.user_id == user.id,
+                Asset.type == AssetType.MUSIC,
+            )
         )
-    )
-    music_asset = result.scalar_one_or_none()
-    if music_asset is None:
-        raise HTTPException(404, "Music asset not found")
+        music_asset = result.scalar_one_or_none()
+        if music_asset is None:
+            raise HTTPException(404, "Music asset not found")
 
     video_order = {vid: i for i, vid in enumerate(body.video_ids)}
     video_assets_sorted = sorted(video_assets, key=lambda a: video_order[a.id])
 
     video_paths = [_resolve_asset_path(a.file_url) for a in video_assets_sorted]
-    audio_path = _resolve_asset_path(music_asset.file_url)
+    audio_path = _resolve_asset_path(music_asset.file_url) if music_asset else None
 
     tmp_path = await assemble_clip(video_paths, audio_path)
 
@@ -104,3 +106,28 @@ async def assemble(
     await db.commit()
     await db.refresh(asset)
     return asset
+
+
+@router.delete("/{id}", status_code=204)
+async def delete_clip(
+    id: int,
+    user_data: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await _get_user(user_data["id"], db)
+    result = await db.execute(
+        select(Asset).where(Asset.id == id, Asset.user_id == user.id, Asset.type == AssetType.CLIP)
+    )
+    asset = result.scalar_one_or_none()
+    if asset is None:
+        raise HTTPException(404, "Clip not found")
+
+    try:
+        clip_path = _resolve_asset_path(asset.file_url)
+        if clip_path.exists():
+            clip_path.unlink()
+    except Exception:
+        pass
+
+    await db.delete(asset)
+    await db.commit()

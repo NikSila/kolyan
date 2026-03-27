@@ -24,6 +24,12 @@ class CharacterCreate(BaseModel):
     style_keywords: str = ""
 
 
+class CharacterUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=255)
+    description: str | None = None
+    style_keywords: str | None = None
+
+
 class CharacterOut(BaseModel):
     id: int
     name: str
@@ -47,6 +53,7 @@ class ScriptGenerateRequest(BaseModel):
     style: str = "cinematic"
     language: str = "ru"
     character_ids: list[int] = Field(default_factory=list)
+    scene_count: int = Field(default=4, ge=2, le=8)
 
 
 class SceneOut(BaseModel):
@@ -64,6 +71,21 @@ class ScriptOut(BaseModel):
     style: str
     language: str = "ru"
     created_at: datetime
+
+
+class SceneEdit(BaseModel):
+    description: str = Field(min_length=3, max_length=4000)
+    characters: list[str] = Field(default_factory=list)
+    duration: str = Field(default="8s", min_length=1, max_length=20)
+
+
+class ScriptUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    music_prompt: str | None = Field(default=None, max_length=4000)
+    lyrics: str | None = Field(default=None, max_length=20000)
+    style: str | None = Field(default=None, min_length=1, max_length=100)
+    language: str | None = Field(default=None, min_length=2, max_length=10)
+    scenes: list[SceneEdit] | None = None
 
 
 # --- Music ---
@@ -91,11 +113,30 @@ class VideoGenerateRequest(BaseModel):
     character_ids: list[int] = Field(default_factory=list)
 
 
+class VideoGenerateFromScriptRequest(BaseModel):
+    script_id: int
+    character_ids: list[int] = Field(default_factory=list)
+    scene_indices: list[int] = Field(default_factory=list)
+    scene_count: int | None = Field(default=None, ge=1)
+
+
+class VideoJobOut(BaseModel):
+    id: int
+    script_id: int
+    status: str
+    total_scenes: int
+    completed_scenes: int
+    asset_ids: list[int] = Field(default_factory=list)
+    error_message: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 # --- Clips ---
 
 class ClipAssembleRequest(BaseModel):
     video_ids: list[int]
-    music_id: int
+    music_id: int | None = None
 
 
 # --- Payments ---

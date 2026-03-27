@@ -3,7 +3,11 @@ import {
   getCharacters,
   createCharacter,
   uploadCharacterImage,
+  describeCharacter,
+  updateCharacter,
+  generateCharacterImageFromDescription,
   deleteCharacter,
+  ApiError,
 } from "../api/client";
 import CharacterCard from "../components/CharacterCard";
 
@@ -27,6 +31,7 @@ export default function Characters() {
   const [styleKeywords, setStyleKeywords] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [describingId, setDescribingId] = useState<number | null>(null);
   const [error, setError] = useState("");
 
   const fetchCharacters = useCallback(() => {
@@ -63,8 +68,10 @@ export default function Characters() {
       setImageFile(null);
       setShowForm(false);
       fetchCharacters();
-    } catch {
-      setError("Ошибка при создании персонажа");
+    } catch (e) {
+      const message =
+        e instanceof ApiError ? e.message : "Ошибка при создании персонажа";
+      setError(message);
     } finally {
       setSubmitting(false);
     }
@@ -74,8 +81,52 @@ export default function Characters() {
     try {
       await deleteCharacter(id);
       setCharacters((prev) => prev.filter((c) => c.id !== id));
-    } catch {
-      setError("Не удалось удалить персонажа");
+    } catch (e) {
+      const message =
+        e instanceof ApiError ? e.message : "Не удалось удалить персонажа";
+      setError(message);
+    }
+  };
+
+  const handleDescribe = async (id: number) => {
+    setError("");
+    setDescribingId(id);
+    try {
+      const updated = await describeCharacter(id);
+      setCharacters((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, ...updated } : c)),
+      );
+    } catch (e) {
+      const message =
+        e instanceof ApiError ? e.message : "Не удалось сгенерировать описание";
+      setError(message);
+    } finally {
+      setDescribingId(null);
+    }
+  };
+
+  const handleUpdate = async (id: number, data: { description: string; style_keywords: string }) => {
+    try {
+      const updated = await updateCharacter(id, data);
+      setCharacters((prev) => prev.map((c) => (c.id === id ? { ...c, ...updated } : c)));
+    } catch (e) {
+      const message =
+        e instanceof ApiError ? e.message : "Не удалось обновить персонажа";
+      setError(message);
+      throw e;
+    }
+  };
+
+  const handleRegenerateImage = async (id: number) => {
+    setError("");
+    try {
+      const updated = await generateCharacterImageFromDescription(id);
+      setCharacters((prev) => prev.map((c) => (c.id === id ? { ...c, ...updated } : c)));
+    } catch (e) {
+      const message =
+        e instanceof ApiError ? e.message : "Не удалось сгенерировать картинку";
+      setError(message);
+      throw e;
     }
   };
 
@@ -156,9 +207,14 @@ export default function Characters() {
               id={c.id}
               name={c.name}
               description={c.description}
+              styleKeywords={c.style_keywords}
               imageUrl={c.image_url}
               isDefault={c.is_default}
               onDelete={handleDelete}
+              onDescribe={handleDescribe}
+              onUpdate={handleUpdate}
+              onRegenerateImage={handleRegenerateImage}
+              describing={describingId === c.id}
             />
           ))}
         </div>

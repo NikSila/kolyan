@@ -1,15 +1,24 @@
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 
 import aiohttp
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.auth import get_current_user
 from backend.app.config import settings
 from backend.app.db import get_db
-from backend.app.models import Payment, PaymentStatus, User
+from backend.app.models import (
+    Asset,
+    AssetType,
+    Payment,
+    PaymentStatus,
+    Script,
+    User,
+    VideoGenerationJob,
+    VideoJobStatus,
+)
 from backend.app.schemas import BalanceOut, PaymentOut, TopUpRequest, TopUpResponse
 
 logger = logging.getLogger(__name__)
@@ -120,7 +129,8 @@ async def confirm_payment(
         raise HTTPException(400, "Payment already processed")
 
     payment.status = PaymentStatus.CONFIRMED
-    payment.confirmed_at = datetime.now(timezone.utc)
+    # DB column is TIMESTAMP WITHOUT TIME ZONE; store naive UTC.
+    payment.confirmed_at = datetime.utcnow()
     payment.confirmed_by = body.get("admin_id")
 
     result = await db.execute(select(User).where(User.id == payment.user_id))
@@ -146,3 +156,63 @@ async def reject_payment(
     payment.status = PaymentStatus.REJECTED
     await db.commit()
     return {"status": "rejected", "payment_id": payment.id}
+
+
+@router.post("/admin/statistics")
+async def admin_statistics(
+    body: dict,
+    db: AsyncSession = Depends(get_db),
+):
+    admin_id = int(body.get("admin_id", 0) or 0)
+    if not settings.admin_chat_id or admin_id != settings.admin_chat_id:
+        raise HTTPException(403, "Forbidden")
+
+    users_count = (await db.execute(select(func.count(User.id)))).scalar_one()
+    scripts_count = (await db.execute(select(func.count(Script.id)))).scalar_one()
+    assets_total = (await db.execute(select(func.count(Asset.id)))).scalar_one()
+    music_count = (
+        await db.execute(select(func.count(Asset.id)).where(Asset.type == AssetType.MUSIC))
+    ).scalar_one()
+    video_count = (
+        await db.execute(select(func.count(Asset.id)).where(Asset.type == AssetType.VIDEO))
+    ).scalar_one()
+    clip_count = (
+        await db.execute(select(func.count(Asset.id)).where(Asset.type == AssetType.CLIP))
+    ).scalar_one()
+    jobs_total = (await db.execute(select(func.count(VideoGenerationJob.id)))).scalar_one()
+    jobs_done = (
+        await db.execute(
+            select(func.count(VideoGenerationJob.id)).where(VideoGenerationJob.status == VideoJobStatus.DONE)
+        )
+    ).scalar_one()
+    jobs_failed = (
+        await db.execute(
+            select(func.count(VideoGenerationJob.id)).where(VideoGenerationJob.status == VideoJobStatus.FAILED)
+        )
+    ).scalar_one()
+    total_balance = (await db.execute(select(func.coalesce(func.sum(User.balance), 0)))).scalar_one()
+    payments_sum_confirmed = (
+        await db.execute(
+            select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.status == PaymentStatus.CONFIRMED)
+        )
+    ).scalar_one()
+
+    return {
+        "users_count": users_count,
+        "scripts_count": scripts_count,
+        "assets_total": assets_total,
+        "music_count": music_count,
+        "video_count": video_count,
+        "clip_count": clip_count,
+        "video_jobs_total": jobs_total,
+        "video_jobs_done": jobs_done,
+        "video_jobs_failed": jobs_failed,
+        "total_users_balance": int(total_balance or 0),
+        "payments_confirmed_sum": int(payments_sum_confirmed or 0),
+        "pricing": {
+            "script": settings.price_script,
+            "music": settings.price_music,
+            "video_scene": settings.price_video,
+            "clip": settings.price_clip,
+        },
+    }

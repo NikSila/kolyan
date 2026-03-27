@@ -17,7 +17,7 @@ class Settings(BaseSettings):
 
     # Tuning knobs
     gemini_model: str = "gemini-2.5-flash"
-    lyria_model: str = "lyria-3-pro-preview"
+    music_model: str = "lyria-3-pro-preview"
     veo_model: str = "veo-3.1-generate-preview"
     veo_resolution: str = "720p"
     max_scenes: int = 4

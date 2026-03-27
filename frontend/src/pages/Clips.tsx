@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-import { getVideos, getMusic, getClips, assembleClip } from "../api/client";
+import { useNavigate } from "react-router-dom";
+import { getVideos, getMusic, getClips, assembleClip, deleteClipAsset } from "../api/client";
 import GenerateButton from "../components/GenerateButton";
 import AssetCard from "../components/AssetCard";
 
@@ -11,9 +12,10 @@ interface Asset {
   created_at: string;
 }
 
-const COST = 25;
+const COST = 5;
 
 export default function Clips() {
+  const navigate = useNavigate();
   const [videoAssets, setVideoAssets] = useState<Asset[]>([]);
   const [musicAssets, setMusicAssets] = useState<Asset[]>([]);
   const [clips, setClips] = useState<Asset[]>([]);
@@ -35,13 +37,23 @@ export default function Clips() {
       .finally(() => setFetching(false));
   }, []);
 
+  const handleDeleteClip = async (assetId: number) => {
+    setError("");
+    try {
+      await deleteClipAsset(assetId);
+      setClips((prev) => prev.filter((a) => a.id !== assetId));
+    } catch {
+      setError("Не удалось удалить клип");
+    }
+  };
+
   const toggleVideo = (id: number) =>
     setSelectedVideoIds((prev) =>
       prev.includes(id) ? prev.filter((v) => v !== id) : [...prev, id],
     );
 
   const handleAssemble = async () => {
-    if (selectedVideoIds.length === 0 || selectedMusicId === null) return;
+    if (selectedVideoIds.length === 0) return;
     setLoading(true);
     setError("");
 
@@ -59,8 +71,9 @@ export default function Clips() {
     }
   };
 
-  const canAssemble =
-    selectedVideoIds.length > 0 && selectedMusicId !== null;
+  const hasEnoughVideos = videoAssets.length >= 2;
+  const hasMusic = musicAssets.length > 0;
+  const canAssemble = selectedVideoIds.length > 0;
 
   const inputClass =
     "w-full rounded-lg bg-[#1e1e2e] px-3 py-2.5 text-sm text-[#e0e0e0] outline-none ring-1 ring-[#2a2a3a] focus:ring-[#6c5ce7]";
@@ -76,14 +89,44 @@ export default function Clips() {
       )}
 
       <div className="space-y-3 rounded-xl bg-[#16161f] p-4">
+        <div className="rounded-lg bg-[#0a0a0f] p-3">
+          <p className="mb-2 text-xs font-semibold text-[#6c5ce7]">Готовность к сборке</p>
+          <div className="space-y-1 text-xs">
+            <p className={hasEnoughVideos ? "text-emerald-400" : "text-[#8a8a9a]"}>
+              {hasEnoughVideos ? "✓ Видео готовы" : "• Нужны минимум 2 видео-сцены"}
+            </p>
+            <p className={hasMusic ? "text-emerald-400" : "text-[#8a8a9a]"}>
+              {hasMusic ? "✓ Музыка доступна (опционально)" : "• Музыка не обязательна"}
+            </p>
+          </div>
+          {(!hasEnoughVideos || !hasMusic) && (
+            <div className="mt-2 flex gap-2">
+              {!hasEnoughVideos && (
+                <button
+                  onClick={() => navigate("/videos")}
+                  className="rounded-lg bg-[#1e1e2e] px-3 py-1.5 text-xs text-[#a29bfe]"
+                >
+                  Перейти в Видео
+                </button>
+              )}
+              <button
+                onClick={() => navigate("/music")}
+                className="rounded-lg bg-[#1e1e2e] px-3 py-1.5 text-xs text-[#a29bfe]"
+              >
+                Перейти в Музыку
+              </button>
+            </div>
+          )}
+        </div>
+
         {/* Video selection */}
         <div>
           <p className="mb-1.5 text-xs text-[#8a8a9a]">
             Видео ({selectedVideoIds.length} выбрано)
           </p>
-          {videoAssets.length === 0 ? (
+          {videoAssets.length < 2 ? (
             <p className="text-xs text-[#8a8a9a]">
-              Сначала сгенерируй видео
+              Сначала сгенерируй минимум 2 видео-сцены
             </p>
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -106,24 +149,19 @@ export default function Clips() {
 
         {/* Music selection */}
         <div>
-          <p className="mb-1.5 text-xs text-[#8a8a9a]">Музыка</p>
-          {musicAssets.length === 0 ? (
-            <p className="text-xs text-[#8a8a9a]">
-              Сначала сгенерируй музыку
-            </p>
-          ) : (
-            <select
-              className={inputClass}
-              value={selectedMusicId ?? ""}
-              onChange={(e) => setSelectedMusicId(Number(e.target.value))}
-            >
-              {musicAssets.map((m) => (
-                <option key={m.id} value={m.id}>
-                  🎵 {m.title}
-                </option>
-              ))}
-            </select>
-          )}
+          <p className="mb-1.5 text-xs text-[#8a8a9a]">Музыка (опционально)</p>
+          <select
+            className={inputClass}
+            value={selectedMusicId ?? ""}
+            onChange={(e) => setSelectedMusicId(e.target.value ? Number(e.target.value) : null)}
+          >
+            <option value="">Без музыки (сохранить оригинальные диалоги)</option>
+            {musicAssets.map((m) => (
+              <option key={m.id} value={m.id}>
+                🎵 {m.title}
+              </option>
+            ))}
+          </select>
         </div>
 
         <GenerateButton
@@ -151,10 +189,12 @@ export default function Clips() {
             {clips.map((a) => (
               <AssetCard
                 key={a.id}
+                id={a.id}
                 title={a.title}
                 type="clip"
                 fileUrl={a.file_url}
                 createdAt={a.created_at}
+                onDelete={handleDeleteClip}
               />
             ))}
           </div>

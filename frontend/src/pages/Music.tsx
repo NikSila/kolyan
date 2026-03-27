@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { getScripts, getMusic, generateMusic } from "../api/client";
+import { getScripts, getMusic, generateMusic, uploadMusic, ApiError, deleteMusicAsset } from "../api/client";
 import GenerateButton from "../components/GenerateButton";
 import AssetCard from "../components/AssetCard";
 
@@ -16,18 +16,16 @@ interface Asset {
   created_at: string;
 }
 
-const COST = 15;
+const COST = 25;
 
 export default function Music() {
-  const [mode, setMode] = useState<"script" | "custom">("script");
   const [scriptId, setScriptId] = useState<number | undefined>(undefined);
-  const [musicPrompt, setMusicPrompt] = useState("");
-  const [lyrics, setLyrics] = useState("");
   const [scripts, setScripts] = useState<Script[]>([]);
   const [musicAssets, setMusicAssets] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
   const [error, setError] = useState("");
+  const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
     Promise.all([getScripts(), getMusic()])
@@ -45,22 +43,46 @@ export default function Music() {
     setError("");
 
     try {
-      const body =
-        mode === "script"
-          ? { script_id: scriptId, music_prompt: "", lyrics: "" }
-          : { music_prompt: musicPrompt.trim(), lyrics: lyrics.trim() };
-
-      const asset = await generateMusic(body);
+      const asset = await generateMusic({ script_id: scriptId, music_prompt: "", lyrics: "" });
       setMusicAssets((prev) => [asset, ...prev]);
-    } catch {
-      setError("Ошибка генерации музыки");
+    } catch (e) {
+      if (e instanceof ApiError) {
+        setError(e.message || "Ошибка генерации музыки");
+      } else {
+        setError("Ошибка генерации музыки");
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const canGenerate =
-    mode === "script" ? scriptId !== undefined : musicPrompt.trim().length > 0;
+  const handleDeleteMusic = async (assetId: number) => {
+    setError("");
+    try {
+      await deleteMusicAsset(assetId);
+      setMusicAssets((prev) => prev.filter((a) => a.id !== assetId));
+    } catch (e) {
+      const message = e instanceof ApiError ? e.message : "Не удалось удалить музыку";
+      setError(message);
+    }
+  };
+
+  const handleUploadMusic = async (f: File | null) => {
+    if (!f) return;
+    setUploading(true);
+    setError("");
+    try {
+      const asset = await uploadMusic(f);
+      setMusicAssets((prev) => [asset, ...prev]);
+    } catch (e) {
+      const message = e instanceof ApiError ? e.message : "Не удалось загрузить музыку";
+      setError(message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const canGenerate = scriptId !== undefined;
 
   const inputClass =
     "w-full rounded-lg bg-[#1e1e2e] px-3 py-2.5 text-sm text-[#e0e0e0] placeholder-[#8a8a9a] outline-none ring-1 ring-[#2a2a3a] focus:ring-[#6c5ce7]";
@@ -76,53 +98,20 @@ export default function Music() {
       )}
 
       <div className="space-y-3 rounded-xl bg-[#16161f] p-4">
-        <div className="flex gap-2">
-          {(["script", "custom"] as const).map((m) => (
-            <button
-              key={m}
-              onClick={() => setMode(m)}
-              className={`flex-1 rounded-lg py-2 text-xs font-medium transition-colors ${
-                mode === m
-                  ? "bg-[#6c5ce7] text-white"
-                  : "bg-[#1e1e2e] text-[#8a8a9a]"
-              }`}
-            >
-              {m === "script" ? "Из сценария" : "Свой промпт"}
-            </button>
+        <select
+          className={inputClass}
+          value={scriptId ?? ""}
+          onChange={(e) => setScriptId(Number(e.target.value))}
+        >
+          {scripts.length === 0 && (
+            <option value="">Нет сценариев</option>
+          )}
+          {scripts.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.title}
+            </option>
           ))}
-        </div>
-
-        {mode === "script" ? (
-          <select
-            className={inputClass}
-            value={scriptId ?? ""}
-            onChange={(e) => setScriptId(Number(e.target.value))}
-          >
-            {scripts.length === 0 && (
-              <option value="">Нет сценариев</option>
-            )}
-            {scripts.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.title}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <>
-            <input
-              className={inputClass}
-              placeholder="Описание музыки (жанр, настроение…)"
-              value={musicPrompt}
-              onChange={(e) => setMusicPrompt(e.target.value)}
-            />
-            <textarea
-              className={`${inputClass} min-h-[60px] resize-none`}
-              placeholder="Текст песни (необязательно)"
-              value={lyrics}
-              onChange={(e) => setLyrics(e.target.value)}
-            />
-          </>
-        )}
+        </select>
 
         <GenerateButton
           label="Сгенерировать музыку"
@@ -131,6 +120,15 @@ export default function Music() {
           loading={loading}
           disabled={!canGenerate}
         />
+        <label className="block rounded-lg bg-[#1e1e2e] px-3 py-2 text-xs text-[#a29bfe] cursor-pointer text-center">
+          {uploading ? "Загрузка..." : "Загрузить свою музыку"}
+          <input
+            type="file"
+            accept=".mp3,.wav,.m4a,.aac,.ogg,audio/*"
+            className="hidden"
+            onChange={(e) => handleUploadMusic(e.target.files?.[0] ?? null)}
+          />
+        </label>
       </div>
 
       <section>
@@ -149,10 +147,12 @@ export default function Music() {
             {musicAssets.map((a) => (
               <AssetCard
                 key={a.id}
-                title={a.title}
+                id={a.id}
+                title={`${a.title.startsWith("Uploaded —") ? "[uploaded] " : "[generated] "}${a.title}`}
                 type="music"
                 fileUrl={a.file_url}
                 createdAt={a.created_at}
+                onDelete={handleDeleteMusic}
               />
             ))}
           </div>

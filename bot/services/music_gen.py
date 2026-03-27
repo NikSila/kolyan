@@ -31,7 +31,7 @@ async def generate_music(script: Script) -> Path:
     logger.info("Requesting Lyria 3 Pro music generation…")
 
     response = await client.aio.models.generate_content(
-        model=settings.lyria_model,
+        model=settings.music_model,
         contents=prompt,
         config=types.GenerateContentConfig(
             response_modalities=["AUDIO", "TEXT"],

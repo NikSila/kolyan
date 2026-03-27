@@ -18,11 +18,18 @@ class Settings(BaseSettings):
 
     # Vertex AI / Google AI
     vertex_api_key: str = ""
+    # Gemini Developer API key (used only for music generation in this project).
+    gemini_api_key: str = ""
+    music_provider: str = "gemini"
+    music_model: str = "lyria-3-pro-preview"
+    music_allow_fallback: bool = False
     google_cloud_project: str = ""
     google_cloud_location: str = "us-central1"
     google_application_credentials: str = ""
     gemini_model: str = "gemini-2.5-flash"
-    lyria_model: str = "lyria-3-pro-preview"
+    # Nano Banana Pro (Gemini 3 Pro Image) is used for character photo->description and
+    # reverse direction: description->image (Vertex).
+    nano_banana_model: str = "gemini-3-pro-image-preview"
     veo_model: str = "veo-3.1-generate-preview"
     veo_resolution: str = "720p"
 
@@ -35,14 +42,14 @@ class Settings(BaseSettings):
 
     # Payments
     tinkoff_payment_url: str = ""
-    new_user_bonus: int = 50
+    new_user_bonus: int = 10
 
     # Pricing (coins = rubles)
     price_script: int = 10
     price_character: int = 25
-    price_music: int = 100
-    price_video: int = 300
-    price_clip: int = 400
+    price_music: int = 25
+    price_video: int = 100
+    price_clip: int = 5
 
     max_scenes: int = 4
     tmp_dir: Path = PROJECT_ROOT / "tmp"

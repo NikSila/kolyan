@@ -81,6 +81,35 @@ class Asset(Base):
     script: Mapped[Script | None] = relationship()
 
 
+class VideoJobStatus(str, enum.Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class VideoGenerationJob(Base):
+    __tablename__ = "video_generation_jobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    script_id: Mapped[int] = mapped_column(ForeignKey("scripts.id"), index=True)
+    status: Mapped[VideoJobStatus] = mapped_column(
+        Enum(VideoJobStatus), default=VideoJobStatus.QUEUED
+    )
+    total_scenes: Mapped[int] = mapped_column(Integer, default=0)
+    completed_scenes: Mapped[int] = mapped_column(Integer, default=0)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    asset_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped[User] = relationship()
+    script: Mapped[Script] = relationship()
+
+
 class PaymentStatus(str, enum.Enum):
     PENDING = "pending"
     CONFIRMED = "confirmed"

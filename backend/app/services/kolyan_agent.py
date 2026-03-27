@@ -42,7 +42,7 @@ SYSTEM_PROMPT = """\
 3. Описания сцен должны быть подробными: что происходит, где, какой свет, \
 ракурс камеры, настроение.
 4. Если указаны персонажи — используй их визуальные описания прямо в description сцены.
-5. Делай РОВНО 4 сцены, каждая по 8 секунд.
+5. Делай РОВНО {scene_count} сцен, каждая по 8 секунд.
 6. music_prompt пиши на АНГЛИЙСКОМ — описание стиля музыки, жанр, темп, \
 инструменты, настроение. Add note: "vocals in {lang_en}".
 7. kolyan_message — короткое сообщение пользователю от лица Коляна, \
@@ -55,7 +55,12 @@ SYSTEM_PROMPT = """\
 """
 
 
-def _build_system_prompt(style: str, language: str, character_descriptions: list[str]) -> str:
+def _build_system_prompt(
+    style: str,
+    language: str,
+    character_descriptions: list[str],
+    scene_count: int,
+) -> str:
     lang = LANG_LABELS.get(language, LANG_LABELS["ru"])
     chars_block = "\n".join(
         f"- {desc}" for desc in character_descriptions
@@ -65,6 +70,7 @@ def _build_system_prompt(style: str, language: str, character_descriptions: list
         lang_name_upper=lang["name"],
         lang_en=lang["en_name"],
         characters=chars_block,
+        scene_count=scene_count,
     )
 
 
@@ -99,6 +105,7 @@ async def generate_script(
     prompt: str,
     style: str = "cinematic",
     language: str = "ru",
+    scene_count: int = 4,
     character_descriptions: list[str] | None = None,
 ) -> dict:
     """Call Gemini to produce a structured clip script from a user's idea.
@@ -115,7 +122,12 @@ async def generate_script(
         model=settings.gemini_model,
         contents=prompt,
         config=types.GenerateContentConfig(
-            system_instruction=_build_system_prompt(style, language, character_descriptions),
+            system_instruction=_build_system_prompt(
+                style,
+                language,
+                character_descriptions,
+                scene_count,
+            ),
             response_mime_type="application/json",
             response_schema=SCRIPT_SCHEMA,
             temperature=1.0,
@@ -127,7 +139,20 @@ async def generate_script(
 
     data: dict = json.loads(raw)
 
-    if len(data.get("scenes", [])) > settings.max_scenes:
-        data["scenes"] = data["scenes"][: settings.max_scenes]
+    target_scene_count = max(2, min(8, scene_count))
+    scenes = data.get("scenes", [])
+    if len(scenes) > target_scene_count:
+        data["scenes"] = scenes[:target_scene_count]
+    elif len(scenes) < target_scene_count:
+        # Keep API contract stable even if model returned fewer scenes.
+        while len(scenes) < target_scene_count:
+            scenes.append(
+                {
+                    "description": "Continuation scene preserving mood and character continuity.",
+                    "characters": [],
+                    "duration": "8s",
+                }
+            )
+        data["scenes"] = scenes
 
     return data
