@@ -1,4 +1,4 @@
-"""Voice message handler: transcribe with Gemini, send text back."""
+"""Voice message handler: transcribe with Gemini, offer to use in app."""
 
 from __future__ import annotations
 
@@ -6,11 +6,25 @@ import logging
 from io import BytesIO
 
 from aiogram import F, Router
-from aiogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import Message
 from google import genai
 from google.genai import types
 
 from bot_v2.config import settings
+from bot_v2.ui import (
+    header,
+    quote_block,
+    btn_webapp,
+    btn,
+    webapp_url_valid,
+    DIVIDER_DOTS,
+    E_MUSIC,
+    E_PHONE,
+    E_BACK,
+    E_CLOCK,
+    E_CHECK,
+)
+from aiogram.types import InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -48,21 +62,59 @@ async def _transcribe(message: Message) -> str:
 
 @router.message(F.voice)
 async def handle_voice(message: Message) -> None:
-    await message.answer("Секунду, слушаю войс...")
+    # Send "listening" indicator
+    processing_text = (
+        f"{E_CLOCK} <b>Секунду, слушаю войс...</b>\n"
+        f"\n"
+        f"<i>Расшифровываю через AI</i>"
+    )
+    status_msg = await message.answer(processing_text, parse_mode="HTML")
+
     try:
         text = await _transcribe(message)
     except Exception:
         logger.exception("Voice transcription failed")
-        await message.answer("Не разобрал, чё ты наговорил. Кинь текстом лучше, а?")
+        error_text = (
+            f"{header('ОШИБКА')}\n"
+            f"\n"
+            f"Не разобрал, чё ты наговорил.\n"
+            f"Кинь текстом лучше, братан."
+        )
+        rows = [[btn(f"{E_BACK} Главное меню", "menu:main")]]
+        try:
+            await status_msg.edit_text(
+                error_text,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+                parse_mode="HTML",
+            )
+        except Exception:
+            await message.answer(error_text, parse_mode="HTML")
         return
 
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="Открыть приложение",
-            web_app=WebAppInfo(url=settings.webapp_url),
-        )]
-    ])
-    await message.answer(
-        f"Понял тебя: «{text}»\n\nОткрой приложуху — там используй эту тему.",
-        reply_markup=kb,
+    result_text = (
+        f"{E_CHECK} <b>Расшифровка готова!</b>\n"
+        f"\n"
+        f"{quote_block(text)}\n"
+        f"\n"
+        f"{DIVIDER_DOTS}\n"
+        f"<i>Используй эту тему в приложении\n"
+        f"для создания сценария или клипа</i>"
     )
+
+    rows = []
+    if webapp_url_valid():
+        rows.append([btn_webapp(f"{E_PHONE} Открыть приложение")])
+    rows.append([btn(f"{E_BACK} Главное меню", "menu:main")])
+
+    try:
+        await status_msg.edit_text(
+            result_text,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+            parse_mode="HTML",
+        )
+    except Exception:
+        await message.answer(
+            result_text,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+            parse_mode="HTML",
+        )
