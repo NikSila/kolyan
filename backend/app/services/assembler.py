@@ -57,10 +57,35 @@ async def _normalize_clip(src: Path, dst: Path) -> None:
         "-i", str(src),
         "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,"
                "pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=24",
-        "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
         "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
         str(dst),
     )
+
+
+async def _try_fast_concat(video_paths: list[Path], concat_video: Path) -> bool:
+    """Try stream-copy concat first. Returns True on success."""
+    fast_concat_list = settings.tmp_dir / f"concat_fast_{uuid4().hex[:8]}.txt"
+    fast_concat_list.write_text(
+        "\n".join(f"file '{p.resolve()}'" for p in video_paths),
+        encoding="utf-8",
+    )
+    try:
+        await _run_ffmpeg(
+            "-f", "concat", "-safe", "0",
+            "-i", str(fast_concat_list),
+            "-c", "copy",
+            str(concat_video),
+        )
+        return True
+    except Exception as e:
+        logger.info("Fast concat fallback to normalize path: %s", e)
+        return False
+    finally:
+        try:
+            fast_concat_list.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 async def assemble_clip(video_paths: list[Path], audio_path: Path | None) -> Path:
@@ -69,28 +94,37 @@ async def assemble_clip(video_paths: list[Path], audio_path: Path | None) -> Pat
     Returns the path to the final MP4 file.
     """
     settings.tmp_dir.mkdir(parents=True, exist_ok=True)
+    uid = uuid4().hex[:8]
 
+    concat_video = settings.tmp_dir / f"concat_video_{uid}.mp4"
+    used_fast_concat = await _try_fast_concat(video_paths, concat_video)
     normalized: list[Path] = []
-    for i, vp in enumerate(video_paths):
-        norm = settings.tmp_dir / f"norm_{i}.mp4"
-        await _normalize_clip(vp, norm)
-        normalized.append(norm)
 
-    concat_list = settings.tmp_dir / "concat.txt"
-    concat_list.write_text(
-        "\n".join(f"file '{p.resolve()}'" for p in normalized),
-        encoding="utf-8",
-    )
+    if not used_fast_concat:
+        for i, vp in enumerate(video_paths):
+            norm = settings.tmp_dir / f"norm_{uid}_{i}.mp4"
+            await _normalize_clip(vp, norm)
+            normalized.append(norm)
 
-    concat_video = settings.tmp_dir / "concat_video.mp4"
-    await _run_ffmpeg(
-        "-f", "concat", "-safe", "0",
-        "-i", str(concat_list),
-        "-c", "copy",
-        str(concat_video),
-    )
+        concat_list = settings.tmp_dir / f"concat_{uid}.txt"
+        concat_list.write_text(
+            "\n".join(f"file '{p.resolve()}'" for p in normalized),
+            encoding="utf-8",
+        )
+        try:
+            await _run_ffmpeg(
+                "-f", "concat", "-safe", "0",
+                "-i", str(concat_list),
+                "-c", "copy",
+                str(concat_video),
+            )
+        finally:
+            try:
+                concat_list.unlink(missing_ok=True)
+            except Exception:
+                pass
 
-    final = settings.tmp_dir / f"clip_{uuid4().hex[:8]}.mp4"
+    final = settings.tmp_dir / f"clip_{uid}.mp4"
     if audio_path is None:
         # Keep original dialogue/audio from video scenes.
         await _run_ffmpeg(
@@ -102,7 +136,7 @@ async def assemble_clip(video_paths: list[Path], audio_path: Path | None) -> Pat
     else:
         # Make external music match video duration: loop if too short, trim if too long.
         video_dur = await _get_duration_seconds(concat_video)
-        prepared_audio = settings.tmp_dir / "audio_prepared.aac"
+        prepared_audio = settings.tmp_dir / f"audio_prepared_{uid}.aac"
         audio_input = audio_path
         if video_dur > 0.2:
             await _run_ffmpeg(
@@ -123,6 +157,16 @@ async def assemble_clip(video_paths: list[Path], audio_path: Path | None) -> Pat
             "-movflags", "+faststart",
             str(final),
         )
+
+    # Cleanup temp files from this request.
+    try:
+        concat_video.unlink(missing_ok=True)
+        for p in normalized:
+            p.unlink(missing_ok=True)
+        if audio_path is not None:
+            (settings.tmp_dir / f"audio_prepared_{uid}.aac").unlink(missing_ok=True)
+    except Exception:
+        pass
 
     logger.info("Final clip assembled: %s (%d bytes)", final, final.stat().st_size)
     return final
