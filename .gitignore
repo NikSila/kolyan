@@ -4,8 +4,11 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 tmp/
-*.mp4
-*.mp3
-*.wav
+media/
 .venv/
 venv/
+node_modules/
+dist/
+frontend/node_modules/
+frontend/dist/
+secrets/
