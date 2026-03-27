@@ -52,21 +52,38 @@ def _decode_and_normalize_to_jpeg(raw: bytes) -> bytes:
         im.close()
 
 
-async def _generate_with_best_image_model(
+def _skip_to_next_model(err: ClientError) -> bool:
+    """Retry with another model: access/not-found/unsupported request for this model."""
+    s = str(err)
+    return any(
+        x in s
+        for x in (
+            "NOT_FOUND",
+            "does not have access",
+            "INVALID_ARGUMENT",
+            "not supported",
+            "was not found",
+        )
+    )
+
+
+async def _generate_with_best_vision_model(
     *,
     client,
     contents,
     config: types.GenerateContentConfig,
 ) -> object:
     """
-    Try image-capable models in priority order.
-    We prefer Nano Banana when available, but this project currently has access to
-    gemini-2.5-flash-image only.
+    Photo understanding: image + text -> text/JSON.
+
+    Use multimodal *text* models (e.g. gemini-2.5-flash). Do NOT use *-image* / image-generation
+    models here — they return INVALID_ARGUMENT for vision+JSON describe requests.
     """
     model_candidates = [
-        settings.nano_banana_model,        # expected Nano Banana (may be unavailable)
-        "gemini-3.1-flash-image-preview",  # optional
-        "gemini-2.5-flash-image",          # confirmed working in this project
+        settings.gemini_model,
+        "gemini-2.5-flash",
+        "gemini-2.0-flash-001",
+        "gemini-2.0-flash",
     ]
 
     seen: set[str] = set()
@@ -83,13 +100,53 @@ async def _generate_with_best_image_model(
             )
         except ClientError as e:
             last_error = e
-            if "NOT_FOUND" in str(e) or "does not have access" in str(e):
+            if _skip_to_next_model(e):
                 continue
-            # Non-access errors should surface immediately.
             raise
 
     raise RuntimeError(
-        "No accessible image model found for this project. "
+        "No accessible vision model for image description. "
+        f"Last error: {last_error}"
+    )
+
+
+async def _generate_with_best_image_model(
+    *,
+    client,
+    contents,
+    config: types.GenerateContentConfig,
+) -> object:
+    """
+    Image *generation* (text -> image). Try image-capable publisher models in order.
+
+    Not for photo->description; use _generate_with_best_vision_model for that.
+    """
+    model_candidates = [
+        settings.nano_banana_model,
+        "gemini-3.1-flash-image-preview",
+        "gemini-2.5-flash-image",
+    ]
+
+    seen: set[str] = set()
+    last_error: Exception | None = None
+    for model in model_candidates:
+        if model in seen:
+            continue
+        seen.add(model)
+        try:
+            return await client.aio.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except ClientError as e:
+            last_error = e
+            if _skip_to_next_model(e):
+                continue
+            raise
+
+    raise RuntimeError(
+        "No accessible image generation model found for this project. "
         f"Last error: {last_error}"
     )
 
@@ -236,7 +293,7 @@ async def describe_character(
 
     client = make_client()
     try:
-        response = await _generate_with_best_image_model(
+        response = await _generate_with_best_vision_model(
             client=client,
             contents=[
                 prompt,

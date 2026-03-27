@@ -27,8 +27,7 @@ class Settings(BaseSettings):
     google_cloud_location: str = "us-central1"
     google_application_credentials: str = ""
     gemini_model: str = "gemini-2.5-flash"
-    # Nano Banana Pro (Gemini 3 Pro Image) is used for character photo->description and
-    # reverse direction: description->image (Vertex).
+    # Image generation (description -> image). Photo -> description uses gemini_model (vision).
     nano_banana_model: str = "gemini-3-pro-image-preview"
     veo_model: str = "veo-3.1-generate-preview"
     veo_resolution: str = "720p"
